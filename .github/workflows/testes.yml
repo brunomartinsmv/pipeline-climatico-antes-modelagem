@@ -69,7 +69,7 @@ jobs:
       - name: Verificar figuras versionadas
         run: |
           mkdir -p "${{ runner.temp }}/figuras-versionadas"
-          cp figures/*.png "${{ runner.temp }}/figuras-versionadas/"
+          mv figures/*.png "${{ runner.temp }}/figuras-versionadas/"
           python -m pipeline_climatico tudo
           python - <<'PY'
           import os

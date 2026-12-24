@@ -48,10 +48,11 @@ def test_validacao_conta_faixas_fisicas_e_colunas_extras(tmp_path, bruto):
     editado.loc[validos[2], "t2m"] = 25.0  # erro de unidade (°C em vez de K); também deixa d2m > t2m
     editado.loc[validos[3], "t2m"] = 350.0
     editado.loc[validos[4], "d2m"] = 150.0
-    editado.loc[validos[5], "d2m"] = 340.0  # também deixa d2m > t2m
-    editado.loc[validos[6], "d2m"] = editado.loc[validos[6], "t2m"] + 1.0
-    editado.loc[validos[7], "tp"] = -0.001
-    editado.loc[validos[8], "tp"] = -0.5
+    editado.loc[validos[5], "d2m"] = 160.0
+    editado.loc[validos[6], "d2m"] = 340.0  # também deixa d2m > t2m
+    editado.loc[validos[7], "d2m"] = editado.loc[validos[7], "t2m"] + 1.0
+    editado.loc[validos[8], "d2m"] = editado.loc[validos[8], "t2m"] + 1.5
+    editado.loc[validos[9], "tp"] = -0.001
     editado["extra"] = 1
 
     copia = tmp_path / ARQUIVO_ERA5.name
@@ -59,9 +60,9 @@ def test_validacao_conta_faixas_fisicas_e_colunas_extras(tmp_path, bruto):
 
     resultado = inspecao.validar(copia)
     assert resultado["t2m_fora_da_faixa"] == 2
-    assert resultado["d2m_fora_da_faixa"] == 2
-    assert resultado["tp_negativo"] == 2
-    assert resultado["orvalho_acima_da_temperatura"] == 3
+    assert resultado["d2m_fora_da_faixa"] == 3
+    assert resultado["tp_negativo"] == 1
+    assert resultado["orvalho_acima_da_temperatura"] == 4
     assert resultado["colunas_extras"] == ["extra"]
 
 
@@ -169,6 +170,17 @@ def test_umidade_relativa_na_base_e_marcacao_de_corte(tmp_path, bruto, base):
     cortadas = editada["umidade_relativa_pct_limitada"]
     assert (editada.loc[cortadas, "umidade_relativa_pct"] == 100.0).all()
     assert not (editada["umidade_relativa_pct"].isna() & cortadas).any()
+
+
+def test_umidade_relativa_saturada_exata_nao_marca_corte(tmp_path, bruto):
+    editado = bruto.copy()
+    editado["d2m"] = editado["t2m"]
+    copia = tmp_path / ARQUIVO_ERA5.name
+    editado.reset_index().to_csv(copia, index=False, date_format="%Y-%m-%d %H:%M")
+
+    saturada = preparo.preparar_base(copia)
+    assert saturada["umidade_relativa_pct_limitada"].sum() == 0
+    assert (saturada["umidade_relativa_pct"].dropna() == 100.0).all()
 
 
 def _total_esperado_no_ano(tp_m: pd.Series) -> float:

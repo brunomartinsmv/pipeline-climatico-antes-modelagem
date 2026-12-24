@@ -44,10 +44,11 @@ def preencher_lacunas_curtas(
 
 
 def _umidade_relativa_bruta(temperatura_c: pd.Series, orvalho_c: pd.Series) -> pd.Series:
-    def pressao_vapor(t):
-        return np.exp(17.625 * t / (243.04 + t))
+    def expoente(t: pd.Series) -> pd.Series:
+        return 17.625 * t / (243.04 + t)
 
-    return 100 * pressao_vapor(orvalho_c) / pressao_vapor(temperatura_c)
+    # Subtrair os expoentes dá exatamente 100 quando orvalho e temperatura são iguais.
+    return 100 * np.exp(expoente(orvalho_c) - expoente(temperatura_c))
 
 
 def umidade_relativa(temperatura_c: pd.Series, orvalho_c: pd.Series) -> pd.Series:
