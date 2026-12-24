@@ -19,12 +19,13 @@ Este controle usa as variáveis fictícias do exemplo para mostrar como document
 | `data_hora` | UTC, horária | Grade completa de 2024, 8 784 horas. Para a chuva, marca o início da hora. |
 | `temperatura_c` | °C | `t2m` − 273,15; lacunas de até 6 h interpoladas no passo de 3 h; depois interpolada para 1 h entre passos vizinhos. |
 | `ponto_orvalho_c` | °C | `d2m` − 273,15; mesma regra da temperatura. |
-| `umidade_relativa_pct` | % | Derivada de temperatura e orvalho pela fórmula de Magnus; limitada a 100. |
+| `umidade_relativa_pct` | % | Derivada de temperatura e orvalho pela fórmula de Magnus; limitada entre 0 e 100. |
 | `precipitacao_mm` | mm | `tp` × 1000, dividido igualmente entre as 3 horas que o passo cobre e rotulado no início de cada hora; nunca preenchida. |
 | `hora_interpolada` | booleano | Hora fora da grade de 3 h: temperatura e orvalho interpolados. |
 | `passo_inserido` | booleano | Horário de 3 h ausente do arquivo bruto (a linha inteira faltava). |
 | `temperatura_c_imputado` | booleano | Valor que só existe por causa do preenchimento de uma lacuna. |
 | `ponto_orvalho_c_imputado` | booleano | Idem, para o ponto de orvalho. |
+| `umidade_relativa_pct_limitada` | booleano | Umidade relativa bruta fora de 0 a 100 %, ajustada para o limite. |
 | `precipitacao_mm_ausente` | booleano | Hora coberta por um passo sem `tp`. |
 
 ## Campos mínimos recomendados

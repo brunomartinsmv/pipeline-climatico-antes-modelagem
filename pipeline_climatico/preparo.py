@@ -19,6 +19,7 @@ COLUNAS_BASE = [
     "passo_inserido",
     "temperatura_c_imputado",
     "ponto_orvalho_c_imputado",
+    "umidade_relativa_pct_limitada",
     "precipitacao_mm_ausente",
 ]
 
@@ -42,13 +43,17 @@ def preencher_lacunas_curtas(
     return tratada, curta & tratada.notna()
 
 
+def _umidade_relativa_bruta(temperatura_c: pd.Series, orvalho_c: pd.Series) -> pd.Series:
+    def expoente(t: pd.Series) -> pd.Series:
+        return 17.625 * t / (243.04 + t)
+
+    # Subtrair os expoentes dá exatamente 100 quando orvalho e temperatura são iguais.
+    return 100 * np.exp(expoente(orvalho_c) - expoente(temperatura_c))
+
+
 def umidade_relativa(temperatura_c: pd.Series, orvalho_c: pd.Series) -> pd.Series:
-    """Umidade relativa (%) pela fórmula de Magnus (Alduchov e Eskridge, 1996)."""
-
-    def pressao_vapor(t):
-        return np.exp(17.625 * t / (243.04 + t))
-
-    return (100 * pressao_vapor(orvalho_c) / pressao_vapor(temperatura_c)).clip(upper=100)
+    """Umidade relativa (%) pela fórmula de Magnus (Alduchov e Eskridge, 1996), limitada entre 0 e 100."""
+    return _umidade_relativa_bruta(temperatura_c, orvalho_c).clip(lower=0, upper=100)
 
 
 def ler_bruto(caminho: Path = ARQUIVO_ERA5) -> pd.DataFrame:
@@ -79,7 +84,9 @@ def preparar_base(caminho: Path = ARQUIVO_ERA5) -> pd.DataFrame:
         sem_tratamento = _para_horario(celsius, estendido).reindex(ano)
         base[f"{destino}_imputado"] = sem_tratamento.isna() & base[destino].notna()
 
-    base["umidade_relativa_pct"] = umidade_relativa(base["temperatura_c"], base["ponto_orvalho_c"])
+    ur_bruta = _umidade_relativa_bruta(base["temperatura_c"], base["ponto_orvalho_c"])
+    base["umidade_relativa_pct"] = ur_bruta.clip(lower=0, upper=100)
+    base["umidade_relativa_pct_limitada"] = (ur_bruta < 0) | (ur_bruta > 100)
 
     # Acumulado de 3 h (m -> mm) repartido igualmente entre as 3 horas que terminam no passo.
     # Na base, a chuva fica no horário em que a hora começa: a linha das 23h guarda a chuva das 23h às 00h.
