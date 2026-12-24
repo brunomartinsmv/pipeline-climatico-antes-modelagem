@@ -10,9 +10,13 @@ Este arquivo registra as decisões estáveis do exemplo didático.
 
 `valid_time` é convertido para `datetime` no início do fluxo. Datas vazias, repetidas, fora de ordem ou fora da grade de 3 h de 2024 interrompem a validação. Um horário fora da grade, como 01h, seria descartado em silêncio no preparo; por isso é tratado como erro. A base final usa a grade horária completa de 2024, com 8 784 horas.
 
+## Faixas físicas
+
+Além da estrutura temporal, a validação conta valores fora de faixas físicas amplas na unidade bruta: `t2m` e `d2m` fora de 173,15 K a 333,15 K (−100 °C a 60 °C), `d2m` acima de `t2m + 0,05` K e `tp` negativo. Esses casos são relatados como contagens em vez de interromper o fluxo ou descartar linhas em silêncio, para que quem analisa decida como tratá-los. Valores ausentes não entram nessas contagens.
+
 ## Unidades
 
-Temperatura e ponto de orvalho passam de kelvin para graus Celsius. Precipitação passa de metros para milímetros. A umidade relativa é derivada pela fórmula de Magnus (Alduchov e Eskridge, 1996).
+Temperatura e ponto de orvalho passam de kelvin para graus Celsius. Precipitação passa de metros para milímetros. A umidade relativa é derivada pela fórmula de Magnus (Alduchov e Eskridge, 1996) e limitada ao intervalo de 0 a 100 %. Quando o valor bruto sai desse intervalo (por exemplo, se `ponto_orvalho_c` ficar acima de `temperatura_c`), a hora é marcada em `umidade_relativa_pct_limitada`.
 
 ## Lacunas no passo de 3 h
 

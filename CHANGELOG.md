@@ -7,6 +7,12 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Added
+- Checagens de faixas físicas em `inspecao.validar()` para `t2m` e `d2m` (173,15 K a 333,15 K) e `tp` negativo, relatadas como contagens.
+- Coluna booleana `umidade_relativa_pct_limitada` na base processada para marcar horas em que a umidade relativa derivada foi ajustada ao intervalo de 0 a 100 %.
+- Testes para CLI (`__main__.py`), painéis (`graficos.py` com backend `Agg`), umidade relativa, marcações de imputação, faixas físicas e sincronia entre `requirements.txt` e `pyproject.toml`.
+- Job no CI para instalar por `requirements.txt`, executar o notebook com `nbconvert` fora do repositório e verificar que as figuras versionadas não divergiram.
+
 ## [0.2.0] - 2026-11-18
 
 Preparação para a cópia pública.

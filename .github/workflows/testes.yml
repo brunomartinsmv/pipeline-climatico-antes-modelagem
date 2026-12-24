@@ -40,3 +40,64 @@ jobs:
 
       - name: Executar o pipeline completo
         run: python -m pipeline_climatico tudo
+
+  notebook-e-figuras:
+    name: Notebook, requirements.txt e figuras (Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      MPLCONFIGDIR: ${{ runner.temp }}/matplotlib-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar por requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Executar o notebook fora do repositório
+        run: |
+          python -m jupyter nbconvert --to notebook --execute notebooks/00_visao_geral_pipeline.ipynb \
+            --output-dir "${{ runner.temp }}/notebook"
+
+      - name: Verificar figuras versionadas
+        run: |
+          mkdir -p "${{ runner.temp }}/figuras-versionadas"
+          cp figures/*.png "${{ runner.temp }}/figuras-versionadas/"
+          python -m pipeline_climatico tudo
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import matplotlib.image as mpimg
+          import numpy as np
+
+          tolerancia_rms = 2.0
+          esperadas = Path(os.environ["RUNNER_TEMP"]) / "figuras-versionadas"
+          geradas = Path("figures")
+
+          nomes_esperados = sorted(p.name for p in esperadas.glob("*.png"))
+          nomes_gerados = sorted(p.name for p in geradas.glob("*.png"))
+          assert nomes_esperados, "Nenhuma figura versionada encontrada em figures/"
+          assert nomes_esperados == nomes_gerados, f"Figuras diferentes: {nomes_esperados} != {nomes_gerados}"
+
+          for nome in nomes_esperados:
+              a = np.asarray(mpimg.imread(esperadas / nome), dtype=np.float64)
+              b = np.asarray(mpimg.imread(geradas / nome), dtype=np.float64)
+              assert a.shape == b.shape, f"{nome}: dimensões diferentes ({a.shape} != {b.shape})"
+              escala = 255.0 if a.max() <= 1.0 and b.max() <= 1.0 else 1.0
+              rms = float(np.sqrt(np.mean(((a - b) * escala) ** 2)))
+              print(f"{nome}: RMS = {rms:.4f} (tolerância <= {tolerancia_rms})")
+              assert rms <= tolerancia_rms, (
+                  f"{nome}: divergência visual acima da tolerância (RMS={rms:.4f} > {tolerancia_rms})"
+              )
+          PY
+
+      - name: Auditar a cópia pública
+        run: python scripts/auditar_publicacao.py

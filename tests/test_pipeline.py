@@ -1,8 +1,17 @@
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 
-from pipeline_climatico import ARQUIVO_ERA5, dados_ficticios, indice_horario_anual, inspecao, preparo
+from pipeline_climatico import (
+    ARQUIVO_ERA5,
+    dados_ficticios,
+    graficos,
+    indice_horario_anual,
+    inspecao,
+    preparo,
+)
+from pipeline_climatico import __main__ as cli
 
 
 @pytest.fixture(scope="module")
@@ -24,12 +33,67 @@ def test_estrutura_do_bruto_e_valida():
     assert resultado["colunas_extras"] == []
     assert resultado["passos_sem_registro"] == sum(dados_ficticios.PASSOS_SEM_REGISTRO)
     assert resultado["orvalho_acima_da_temperatura"] == 0
+    assert resultado["t2m_fora_da_faixa"] == 0
+    assert resultado["d2m_fora_da_faixa"] == 0
+    assert resultado["tp_negativo"] == 0
 
 
-def test_inventario_registra_unidades():
+def test_validacao_conta_faixas_fisicas_e_colunas_extras(tmp_path, bruto):
+    editado = bruto.copy()
+    validos = editado.dropna(subset=["t2m", "d2m", "tp"]).index
+    # Limites exatos das faixas permanecem válidos.
+    editado.loc[validos[0], ["t2m", "d2m", "tp"]] = [inspecao.FAIXA_T2M_K[0], inspecao.FAIXA_D2M_K[0], 0.0]
+    editado.loc[validos[1], ["t2m", "d2m", "tp"]] = [inspecao.FAIXA_T2M_K[1], inspecao.FAIXA_D2M_K[1], 0.0]
+    # Valores fora da faixa e precipitação negativa (NaNs pré-existentes não entram na contagem).
+    editado.loc[validos[2], "t2m"] = 25.0  # erro de unidade (°C em vez de K); também deixa d2m > t2m
+    editado.loc[validos[3], "t2m"] = 350.0
+    editado.loc[validos[4], "d2m"] = 150.0
+    editado.loc[validos[5], "d2m"] = 340.0  # também deixa d2m > t2m
+    editado.loc[validos[6], "d2m"] = editado.loc[validos[6], "t2m"] + 1.0
+    editado.loc[validos[7], "tp"] = -0.001
+    editado.loc[validos[8], "tp"] = -0.5
+    editado["extra"] = 1
+
+    copia = tmp_path / ARQUIVO_ERA5.name
+    editado.reset_index().to_csv(copia, index=False, date_format="%Y-%m-%d %H:%M")
+
+    resultado = inspecao.validar(copia)
+    assert resultado["t2m_fora_da_faixa"] == 2
+    assert resultado["d2m_fora_da_faixa"] == 2
+    assert resultado["tp_negativo"] == 2
+    assert resultado["orvalho_acima_da_temperatura"] == 3
+    assert resultado["colunas_extras"] == ["extra"]
+
+
+def test_inventario_registra_unidades_ausentes_e_coluna_desconhecida(tmp_path, bruto):
     tabela = inspecao.inventariar().set_index("variavel")
+    assert set(tabela.index) == inspecao.COLUNAS_ESPERADAS
     assert tabela.loc["t2m", "unidade"] == "K"
+    assert tabela.loc["d2m", "unidade"] == "K"
     assert tabela.loc["tp", "unidade"] == "m"
+    assert tabela.loc["t2m", "ausentes"] == int(bruto["t2m"].isna().sum())
+    assert tabela.loc["tp", "ausentes"] == int(bruto["tp"].isna().sum())
+
+    editado = bruto.copy()
+    editado["coluna_nova"] = 1
+    copia = tmp_path / ARQUIVO_ERA5.name
+    editado.reset_index().to_csv(copia, index=False, date_format="%Y-%m-%d %H:%M")
+    tabela_extra = inspecao.inventariar(copia).set_index("variavel")
+    assert tabela_extra.loc["coluna_nova", ["significado", "unidade", "natureza"]].tolist() == ["?", "?", "?"]
+
+
+def test_execucao_de_inventario_e_validacao_imprime_resumo(capsys):
+    inspecao.executar_inventario()
+    saida_inv = capsys.readouterr().out
+    assert "t2m" in saida_inv
+    assert "precipitação total" in saida_inv
+
+    inspecao.executar_validacao()
+    saida_val = capsys.readouterr().out
+    assert "estrutura válida" in saida_val
+    assert "0 t2m fora da faixa" in saida_val
+    assert "0 d2m fora da faixa" in saida_val
+    assert "0 tp negativo" in saida_val
 
 
 def _atrasar_uma_hora(linha: str) -> str:
@@ -66,9 +130,45 @@ def test_conversao_de_kelvin_nos_passos_originais(base, bruto):
 
 
 def test_umidade_relativa_por_magnus():
-    rh = preparo.umidade_relativa(pd.Series([25.0, 20.0]), pd.Series([25.0, 10.0]))
+    rh = preparo.umidade_relativa(pd.Series([25.0, 20.0, 20.0, np.nan]), pd.Series([25.0, 10.0, 22.0, 10.0]))
     assert rh.iloc[0] == pytest.approx(100)
     assert rh.iloc[1] == pytest.approx(52.5, abs=0.5)
+    assert rh.iloc[2] == pytest.approx(100)
+    assert pd.isna(rh.iloc[3])
+
+
+def _passo_limpo(bruto: pd.DataFrame, indice_alvo: int = 0) -> pd.Timestamp:
+    """Encontra um passo com os vizinhos de ±3 h presentes e sem valores ausentes."""
+    delta = pd.Timedelta(hours=3)
+    encontrados = 0
+    for passo in bruto.index[1:-1]:
+        vizinhos = [passo - delta, passo, passo + delta]
+        if all(t in bruto.index for t in vizinhos) and bruto.loc[vizinhos, ["t2m", "d2m"]].notna().all().all():
+            if encontrados == indice_alvo:
+                return passo
+            encontrados += 1
+    raise AssertionError("Nenhum passo contíguo sem falhas encontrado")
+
+
+def test_umidade_relativa_na_base_e_marcacao_de_corte(tmp_path, bruto, base):
+    assert base["umidade_relativa_pct_limitada"].sum() == 0
+    origem_ausente = base["temperatura_c"].isna() | base["ponto_orvalho_c"].isna()
+    assert (base["umidade_relativa_pct"].isna() == origem_ausente).all()
+    ur_valida = base["umidade_relativa_pct"].dropna()
+    assert ((ur_valida >= 0) & (ur_valida <= 100)).all()
+
+    passo = _passo_limpo(bruto)
+    editado = bruto.copy()
+    editado.loc[passo, "d2m"] = editado.loc[passo, "t2m"] + 2.0
+    copia = tmp_path / ARQUIVO_ERA5.name
+    editado.reset_index().to_csv(copia, index=False, date_format="%Y-%m-%d %H:%M")
+
+    editada = preparo.preparar_base(copia).set_index("data_hora")
+    assert bool(editada.loc[passo, "umidade_relativa_pct_limitada"]) is True
+    assert editada.loc[passo, "umidade_relativa_pct"] == pytest.approx(100.0)
+    cortadas = editada["umidade_relativa_pct_limitada"]
+    assert (editada.loc[cortadas, "umidade_relativa_pct"] == 100.0).all()
+    assert not (editada["umidade_relativa_pct"].isna() & cortadas).any()
 
 
 def _total_esperado_no_ano(tp_m: pd.Series) -> float:
@@ -150,3 +250,121 @@ def test_ponto_grade_vazio_nao_vira_passo_inserido(tmp_path, bruto):
     grade = preparo.ler_bruto(copia)
     assert grade["passo_inserido"].sum() == sum(dados_ficticios.PASSOS_SEM_REGISTRO)
     assert not grade.loc[editado.index[10], "passo_inserido"]
+
+
+def test_marcacoes_de_imputacao_cobrem_lacunas_curtas(tmp_path, bruto, base):
+    assert base["temperatura_c_imputado"].sum() > 0
+    assert base["ponto_orvalho_c_imputado"].sum() > 0
+    assert base.loc[base["temperatura_c_imputado"], "temperatura_c"].notna().all()
+    assert base.loc[base["ponto_orvalho_c_imputado"], "ponto_orvalho_c"].notna().all()
+
+    passo_t = _passo_limpo(bruto, 0)
+    passo_d = _passo_limpo(bruto, 10)
+    editado = bruto.copy()
+    editado.loc[passo_t, "t2m"] = np.nan
+    editado.loc[passo_d, "d2m"] = np.nan
+    copia = tmp_path / ARQUIVO_ERA5.name
+    editado.reset_index().to_csv(copia, index=False, date_format="%Y-%m-%d %H:%M")
+
+    editada = preparo.preparar_base(copia).set_index("data_hora")
+    for passo, coluna in ((passo_t, "temperatura_c"), (passo_d, "ponto_orvalho_c")):
+        janela = pd.date_range(passo - pd.Timedelta(hours=2), passo + pd.Timedelta(hours=2), freq="h")
+        assert editada.loc[janela, coluna].notna().all()
+        assert editada.loc[janela, f"{coluna}_imputado"].all()
+        assert not editada.loc[passo - pd.Timedelta(hours=3), f"{coluna}_imputado"]
+        assert not editada.loc[passo + pd.Timedelta(hours=3), f"{coluna}_imputado"]
+
+
+def test_preparo_e_gerador_salvam_em_caminho_temporario(tmp_path, monkeypatch):
+    destino_base = tmp_path / "processed" / "base.csv"
+    monkeypatch.setattr(preparo, "ARQUIVO_BASE", destino_base)
+    df = preparo.executar()
+    assert destino_base.exists()
+    lida = pd.read_csv(destino_base)
+    assert len(lida) == len(df) == len(indice_horario_anual())
+    assert lida.columns.tolist() == preparo.COLUNAS_BASE
+
+    destino_bruto = tmp_path / "raw" / "era5.csv"
+    monkeypatch.setattr(dados_ficticios, "ARQUIVO_ERA5", destino_bruto)
+    dados_ficticios.salvar()
+    assert destino_bruto.read_text(encoding="utf-8") == ARQUIVO_ERA5.read_text(encoding="utf-8")
+
+
+def test_paineis_renderizam_com_backend_agg(base):
+    plt.switch_backend("Agg")
+    with plt.rc_context(graficos.ESTILO):
+        fig_var = graficos.painel_variaveis(base)
+        try:
+            assert len(fig_var.axes) == 3
+            assert [ax.get_ylabel() for ax in fig_var.axes] == ["°C", "%", "mm"]
+        finally:
+            plt.close(fig_var)
+
+        fig_falhas = graficos.painel_falhas(base)
+        try:
+            assert len(fig_falhas.axes) == 1
+            assert fig_falhas.axes[0].get_ylabel() == "horas no mês"
+            assert len(fig_falhas.axes[0].get_legend().get_texts()) == 5
+        finally:
+            plt.close(fig_falhas)
+
+
+def test_graficos_executar_gera_pngs_em_diretorio_temporario(tmp_path, monkeypatch):
+    destino_base = tmp_path / "processed" / "base.csv"
+    destino_figuras = tmp_path / "figures"
+    monkeypatch.setattr(preparo, "ARQUIVO_BASE", destino_base)
+    monkeypatch.setattr(graficos, "ARQUIVO_BASE", destino_base)
+    monkeypatch.setattr(graficos, "FIGURAS", destino_figuras)
+
+    # Sem base pronta, executar() prepara a base antes de desenhar os painéis.
+    graficos.executar()
+    assert destino_base.exists()
+    for nome in ("painel_mensal_variaveis_processadas.png", "painel_mensal_falhas_era5.png"):
+        arquivo = destino_figuras / nome
+        assert arquivo.exists()
+        assert arquivo.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+    # Com a base já existente, executar() reutiliza o CSV sem chamar preparo.executar().
+    monkeypatch.setattr(preparo, "executar", lambda: pytest.fail("não deveria reexecutar o preparo"))
+    graficos.executar()
+
+
+def test_cli_rejeita_etapa_invalida_ou_ausente():
+    with pytest.raises(SystemExit) as erro_invalida:
+        cli.main(["invalida"])
+    assert erro_invalida.value.code != 0
+
+    with pytest.raises(SystemExit) as erro_vazia:
+        cli.main([])
+    assert erro_vazia.value.code != 0
+
+
+def test_cli_tudo_executa_na_ordem_do_fluxo(monkeypatch):
+    chamadas = []
+
+    def registrar(nome):
+        return lambda: chamadas.append(nome)
+
+    etapas_falsas = {nome: (registrar(nome), ajuda) for nome, (_, ajuda) in cli.ETAPAS.items()}
+    monkeypatch.setattr(cli, "ETAPAS", etapas_falsas)
+
+    cli.main(["tudo"])
+    assert chamadas == cli.FLUXO
+
+    chamadas.clear()
+    cli.main(["validar"])
+    assert chamadas == ["validar"]
+
+
+def test_cli_encaminha_cada_etapa_para_seu_modulo(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(dados_ficticios, "salvar", lambda: chamadas.append("gerar-dados"))
+    monkeypatch.setattr(inspecao, "executar_inventario", lambda: chamadas.append("inventariar"))
+    monkeypatch.setattr(inspecao, "executar_validacao", lambda: chamadas.append("validar"))
+    monkeypatch.setattr(preparo, "executar", lambda: chamadas.append("preparar"))
+    monkeypatch.setattr(graficos, "executar", lambda: chamadas.append("graficos"))
+
+    for etapa in cli.ETAPAS:
+        cli.main([etapa])
+
+    assert chamadas == list(cli.ETAPAS)

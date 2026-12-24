@@ -8,6 +8,10 @@ from pipeline_climatico import ARQUIVO_ERA5, indice_era5
 
 COLUNAS_ESPERADAS = {"valid_time", "ponto_grade", "t2m", "d2m", "tp"}
 
+# Faixas físicas amplas na unidade bruta (K), para capturar sentinelas e erros de unidade.
+FAIXA_T2M_K = (173.15, 333.15)
+FAIXA_D2M_K = (173.15, 333.15)
+
 # Metadados que o CSV não carrega e que precisam ser registrados à parte.
 METADADOS = {
     "valid_time": ("tempo de validade", "UTC", "instantâneo"),
@@ -33,8 +37,13 @@ def inventariar(caminho: Path = ARQUIVO_ERA5) -> pd.DataFrame:
     )
 
 
+def _fora_da_faixa(serie: pd.Series, faixa: tuple[float, float]) -> int:
+    minimo, maximo = faixa
+    return int(((serie < minimo) | (serie > maximo)).sum())
+
+
 def validar(caminho: Path = ARQUIVO_ERA5) -> dict:
-    """Confere colunas e datas válidas, únicas, ordenadas e na grade de 3 h. Levanta ValueError se algo falhar."""
+    """Confere colunas, datas na grade de 3 h e faixas físicas. Levanta ValueError se a estrutura falhar."""
     nome = caminho.name
     df = pd.read_csv(caminho)
     faltantes = sorted(COLUNAS_ESPERADAS - set(df.columns))
@@ -65,6 +74,9 @@ def validar(caminho: Path = ARQUIVO_ERA5) -> dict:
         "passos_sem_registro": len(esperados.difference(pd.DatetimeIndex(tempo))),
         "valores_ausentes": int(df[["t2m", "d2m", "tp"]].isna().sum().sum()),
         "orvalho_acima_da_temperatura": int((df["d2m"] > df["t2m"] + 0.05).sum()),
+        "t2m_fora_da_faixa": _fora_da_faixa(df["t2m"], FAIXA_T2M_K),
+        "d2m_fora_da_faixa": _fora_da_faixa(df["d2m"], FAIXA_D2M_K),
+        "tp_negativo": int((df["tp"] < 0).sum()),
         "colunas_extras": sorted(set(df.columns) - COLUNAS_ESPERADAS),
     }
 
@@ -80,5 +92,8 @@ def executar_validacao() -> None:
         f"passo {r['passo_mais_comum']}; {r['passos_sem_registro']} passos sem registro; "
         f"{r['valores_ausentes']} valores ausentes; "
         f"{r['orvalho_acima_da_temperatura']} casos de orvalho acima da temperatura; "
+        f"{r['t2m_fora_da_faixa']} t2m fora da faixa; "
+        f"{r['d2m_fora_da_faixa']} d2m fora da faixa; "
+        f"{r['tp_negativo']} tp negativo; "
         f"colunas extras: {r['colunas_extras'] or 'nenhuma'}"
     )
