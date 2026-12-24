@@ -45,7 +45,7 @@ jobs:
     name: Notebook, requirements.txt e figuras (Python 3.12)
     runs-on: ubuntu-latest
     env:
-      MPLCONFIGDIR: ${{ runner.temp }}/matplotlib-cache
+      MPLCONFIGDIR: /tmp/matplotlib-cache
 
     steps:
       - uses: actions/checkout@v4
