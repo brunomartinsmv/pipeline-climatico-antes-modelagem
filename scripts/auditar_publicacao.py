@@ -45,10 +45,10 @@ def auditar() -> tuple[list[str], list[str]]:
     falhas = []
     for nome in caminhos:
         caminho = RAIZ / nome
-        if not caminho.exists():
-            continue
         if caminho.is_symlink():
             falhas.append(f"{nome}: link simbólico exige revisão")
+            continue
+        if not caminho.exists():
             continue
         if caminho.suffix.lower() in EXTENSOES_BINARIAS and nome not in BINARIOS_LIBERADOS:
             falhas.append(f"{nome}: binário sem liberação para a cópia pública")

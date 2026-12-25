@@ -63,6 +63,8 @@ def validar(caminho: Path = ARQUIVO_ERA5) -> dict:
     fora_da_grade = pd.DatetimeIndex(tempo).difference(esperados)
     if len(fora_da_grade):
         raise ValueError(f"{nome}: {len(fora_da_grade)} horários fora da grade de 3 h, como {fora_da_grade[0]}")
+    if len(df) < 2:
+        raise ValueError(f"{nome}: arquivo precisa de ao menos 2 registros para validar o passo temporal")
 
     passo = tempo.diff().mode().iloc[0]
     return {

@@ -110,6 +110,8 @@ def _atrasar_uma_hora(linha: str) -> str:
         (lambda linhas: [linhas[0], "," + linhas[1].split(",", 1)[1]] + linhas[2:], "ilegíveis"),
         (lambda linhas: [linhas[0].replace(",tp", ",chuva")] + linhas[1:], "faltantes"),
         (lambda linhas: [linhas[0]] + [_atrasar_uma_hora(linha) for linha in linhas[1:]], "fora da grade"),
+        (lambda linhas: [linhas[0]], "ao menos 2 registros"),
+        (lambda linhas: linhas[:2], "ao menos 2 registros"),
     ],
 )
 def test_validacao_acusa_problemas(tmp_path, alteracao, mensagem):
@@ -223,7 +225,7 @@ def test_precipitacao_fica_no_mes_em_que_cai(tmp_path, bruto):
     assert mensal.loc["2024-02-01"] == pytest.approx(0.0)
 
 
-def test_precipitacao_ausente_nao_vaza_para_vizinhos(base, bruto):
+def test_precipitacao_ausente_nao_vaza_para_vizinhos(base):
     grade = preparo.ler_bruto()
     passos_sem_chuva = grade.index[grade["tp"].isna()]
     assert base["precipitacao_mm_ausente"].sum() == 3 * len(passos_sem_chuva)
@@ -247,7 +249,7 @@ def test_preencher_lacunas_curtas_respeita_o_limite_em_horas():
     assert imputado.tolist() == [False, True] + [False] * 6
 
 
-def test_flags_marcam_horas_fora_da_grade_e_passos_inseridos(base, bruto):
+def test_flags_marcam_horas_fora_da_grade_e_passos_inseridos(base):
     assert base["hora_interpolada"].sum() == len(base) * 2 / 3
     assert base["passo_inserido"].sum() == sum(dados_ficticios.PASSOS_SEM_REGISTRO)
 
@@ -361,7 +363,7 @@ def test_cli_tudo_executa_na_ordem_do_fluxo(monkeypatch):
     monkeypatch.setattr(cli, "ETAPAS", etapas_falsas)
 
     cli.main(["tudo"])
-    assert chamadas == cli.FLUXO
+    assert chamadas == ["inventariar", "validar", "preparar", "graficos"]
 
     chamadas.clear()
     cli.main(["validar"])
